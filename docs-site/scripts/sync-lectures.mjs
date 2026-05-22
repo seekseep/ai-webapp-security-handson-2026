@@ -18,16 +18,45 @@
  *   - リポジトリルート直下のファイル (TODO.md, AGENTS.md など) → GitHub blob URL に変換
  */
 
-import { glob, mkdir, readdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
+import { cp, glob, mkdir, readdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
 const DOCS_DIR = path.join(ROOT, 'docs-site', 'src', 'content', 'docs');
+const PUBLIC_DIR = path.join(ROOT, 'docs-site', 'public');
 const REPO = 'https://github.com/seekseep/ai-webapp-security-handson-2026';
 const MAX_FILE_BYTES = 200 * 1024;
 const PUBLISH_FLAG = 'docs';
+
+// Astro の画像最適化 (Sharp) でビルドが落ちるなど、src/content/docs/ 経由で
+// 載せられないアセットを docs-site/public/ に置き、Markdown 内の参照を
+// 絶対 URL に書き換えるための whitelist。
+// 値はファイル名 (拡張子込みの basename) で指定する。sections 配下の各レクチャー
+// 直下にある docs/ を走査し、basename が一致するファイルを
+// docs-site/public/<sec>/<lec>/docs/<file> にコピーする。
+const PUBLIC_ASSETS = new Set([
+  // アニメ GIF はフレーム合計が Sharp の pixel 上限を超え `CouldNotTransformImage` になる
+  'write-cookie.gif',
+]);
+
+let ASTRO_BASE = '';
+async function loadAstroBase() {
+  const cfg = await readFile(path.join(ROOT, 'docs-site', 'astro.config.mjs'), 'utf8');
+  const m = cfg.match(/^\s*base:\s*['"]([^'"]+)['"]/m);
+  ASTRO_BASE = m ? m[1].replace(/\/+$/, '') : '';
+}
+
+/**
+ * PUBLIC_ASSETS 対象のソースパスから、サイト URL と public/ 配下の出力先を導く。
+ * `sections/<sec>/<lec>/docs/<file>` → `{ url: '<base>/<sec>/<lec>/docs/<file>', dest: 'public/<sec>/<lec>/docs/<file>' }`
+ */
+function publicTargetFor(resolved) {
+  const m = resolved.match(/^sections\/([\w-]+\/[\w-]+\/docs\/.+)$/);
+  if (!m) return null;
+  return { url: `${ASTRO_BASE}/${m[1]}`, destRel: m[1] };
+}
 
 function parseScalar(val) {
   if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
@@ -157,13 +186,18 @@ function transformLinks(content, sourceDir, sourceSiteUrl) {
 
     if (/^(https?:|mailto:|tel:|#)/i.test(target)) return match;
     if (target.startsWith('/')) return match;
-    if (!target.startsWith('./') && !target.startsWith('../')) return match;
 
     const [pathPart, hashPart = ''] = target.split('#', 2);
     const hash = hashPart ? `#${hashPart}` : '';
     const isDirLink = pathPart.endsWith('/');
     const resolved = path.posix.normalize(path.posix.join(sourceDir, pathPart)).replace(/\/$/, '');
 
+    if (PUBLIC_ASSETS.has(path.posix.basename(resolved))) {
+      const t = publicTargetFor(resolved);
+      if (t) return `${label}(${t.url}${hash}${titlePart})`;
+    }
+
+    if (!target.startsWith('./') && !target.startsWith('../')) return match;
     if (resolved.startsWith('..') || resolved === '..') return match;
 
     const toUrl = resolveSiteUrl(resolved, isDirLink);
@@ -239,6 +273,43 @@ async function syncFile({
   console.log(`[sync-lectures] ${path.relative(ROOT, sourceFile)} -> ${path.relative(ROOT, outputFile)}`);
 }
 
+async function syncSiblingDocsDir(sourceDir, outputFile) {
+  const sourceDocsDir = path.join(ROOT, ...sourceDir.split('/'), 'docs');
+  try {
+    const stats = await stat(sourceDocsDir);
+    if (!stats.isDirectory()) return;
+  } catch (e) {
+    if (e.code === 'ENOENT') return;
+    throw e;
+  }
+  const outputDocsDir = path.join(path.dirname(outputFile), 'docs');
+  await cp(sourceDocsDir, outputDocsDir, {
+    recursive: true,
+    filter: (src) => !PUBLIC_ASSETS.has(path.basename(src)),
+  });
+  console.log(`[sync-lectures] ${path.relative(ROOT, sourceDocsDir)}/ -> ${path.relative(ROOT, outputDocsDir)}/`);
+}
+
+async function copyPublicAssets() {
+  const it = glob('sections/*/*/docs/**', { cwd: ROOT });
+  for await (const rel of it) {
+    const relPosix = rel.split(path.sep).join('/');
+    if (!PUBLIC_ASSETS.has(path.posix.basename(relPosix))) continue;
+    const abs = path.join(ROOT, relPosix);
+    const stats = await stat(abs);
+    if (!stats.isFile()) continue;
+    const t = publicTargetFor(relPosix);
+    if (!t) {
+      console.warn(`[sync-lectures] PUBLIC_ASSETS basename matched but path shape unsupported: ${relPosix}`);
+      continue;
+    }
+    const dest = path.join(PUBLIC_DIR, ...t.destRel.split('/'));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(abs, dest);
+    console.log(`[sync-lectures] ${relPosix} -> docs-site/public/${t.destRel}`);
+  }
+}
+
 async function cleanDocsDir() {
   try {
     const entries = await readdir(DOCS_DIR, { withFileTypes: true });
@@ -311,8 +382,10 @@ async function findPublishableMarkdown() {
 }
 
 async function main() {
+  await loadAstroBase();
   await cleanDocsDir();
   await mkdir(DOCS_DIR, { recursive: true });
+  await copyPublicAssets();
 
   for (const srcRel of await findPublishableMarkdown()) {
     const dest = deriveDestination(srcRel);
@@ -320,14 +393,17 @@ async function main() {
       console.warn(`[sync-lectures] no destination convention for ${srcRel} (skipped)`);
       continue;
     }
+    const sourceDir = path.posix.dirname(srcRel);
+    const outputFile = path.join(DOCS_DIR, dest.outputPath);
     await syncFile({
       sourceFile: path.join(ROOT, srcRel),
-      sourceDir: path.posix.dirname(srcRel),
+      sourceDir,
       sourceSiteUrl: dest.slug,
-      outputFile: path.join(DOCS_DIR, dest.outputPath),
+      outputFile,
       defaultSidebarOrder: dest.defaultSidebarOrder,
       editPath: srcRel,
     });
+    await syncSiblingDocsDir(sourceDir, outputFile);
   }
 
   console.log('[sync-lectures] done');

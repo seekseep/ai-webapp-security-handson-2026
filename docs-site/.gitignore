@@ -26,3 +26,9 @@ src/content/docs/01-environment/*/
 src/content/docs/02-auth/*/
 src/content/docs/03-injection/*/
 src/content/docs/04-performance/*/
+
+# generated public assets (synced from ../sections/ via PUBLIC_ASSETS whitelist)
+public/01-environment/
+public/02-auth/
+public/03-injection/
+public/04-performance/
