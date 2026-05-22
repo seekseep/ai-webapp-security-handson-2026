@@ -7,7 +7,7 @@ docs: true
 
 ログイン状態の保持に Cookie の `user_id` を直書きしている、**サーバーが Cookie の値そのものを認証情報として信用してしまっている** 状態を題材にします。
 
-一般ユーザー (`tanaka@example.com`) でログインしたあと、DevTools で `user_id` Cookie の値を `1` に書き換えてリロードするだけで、管理者 (`admin@example.com`) に化けて `/admin` まで開けてしまいます。パスワードも何も知らないまま、です。
+一般ユーザー (`tanaka@example.com`) でログインしたあと、[DevTools](https://developer.chrome.com/docs/devtools/open?hl=ja) で `user_id` Cookie の値を `1` に書き換えてリロードするだけで、管理者 (`admin@example.com`) に化けて `/admin` まで開けてしまいます。パスワードも何も知らないまま、です。
 
 該当箇所は [app/middleware/session.js](./app/middleware/session.js) と [app/routes/auth.js](./app/routes/auth.js) で、サーバー側ストアを持たず、Cookie の値をそのまま `currentUser` を引くキーとして使っている構造になっています。「クライアントが書き換えられる値をサーバーが信用してよいか」という認証設計の根本に直結する、最もシンプルな失敗例を扱います。
 
@@ -35,6 +35,8 @@ docs: true
 2. DevTools を開く（Chrome なら **Application** タブ／Firefox なら **Storage** タブ）→ Cookies → `http://localhost:3000`
 3. `user_id` Cookie の値を `1` に書き換えてリロードする
 4. ヘッダーに表示される名前が「管理者」に変わり、`/admin` が開けてしまう
+
+![クッキーの書き換え](docs/write-cookie.gif)
 
 ### TODO 2: なぜ通ってしまうのか
 
@@ -65,7 +67,28 @@ DB を引いてはいますが、**引くキー自体がクライアントから
 
 修正の方向は **「Cookie にはランダムな ID だけを置き、ユーザーの実態はサーバー側ストアに持つ」** です。Cookie が書き換えられても、サーバー側ストアに存在しない ID なら未ログイン扱いになります。
 
-`app/middleware/session.js` を以下に置き換えます（01-environment の実装と同じものです）。本教材では **学習環境を簡素化するため SQLite の `sessions` テーブル** をストアとして使います。本番環境では Redis のようなインメモリ KVS を使うのが定石です（後述）。
+次の4ステップで進めます。
+
+1. `scripts/init.js` に **`sessions` テーブル** を追加する
+2. `app/middleware/session.js` を **サーバー側ストア方式に書き換える**
+3. `npm run database:init` で **テーブルを作成する**
+4. ブラウザで **動作確認** する
+
+#### Step 1: `sessions` テーブルを追加する
+
+`scripts/init.js` の末尾に、次のテーブル定義を追加してください。Cookie に乗せる `session_id` をキーに、ユーザー情報などを JSON 文字列で保持し、`expires_at` で失効時刻を管理する設計です。
+
+```sql
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL DEFAULT '{}',  -- JSON: { userId, ... }
+  expires_at INTEGER NOT NULL        -- UNIX秒
+)
+```
+
+#### Step 2: ミドルウェアを書き換える
+
+`app/middleware/session.js` を、次のコードに置き換えます（01-environment と同じ実装です）。「Cookie の値そのものを読むだけ」だった現状の実装を、「サーバー側ストアを引くキーだけを Cookie に置く」実装に直しています。
 
 ```js
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
@@ -121,29 +144,35 @@ export function destroySession(c) {
 }
 ```
 
-`scripts/init.js` には次の `sessions` テーブルが追加してあります（再 init 不要なら既存 DB のまま使えます）。
+ポイントは次の3点です。
 
-```sql
-CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
-  data TEXT NOT NULL DEFAULT '{}',  -- JSON: { userId, ... }
-  expires_at INTEGER NOT NULL        -- UNIX秒
-)
-```
-
-ポイントは次の3つです。
-
-- Cookie に入れるのは `session_id` という **ランダム UUID** だけ。ユーザー ID は乗せない
-- サーバー側 `sessions` テーブルで `sessionId → { userId }` を保持し、`session.userId` への代入はミドルウェア末尾の `UPDATE` で DB に書き戻される
+- Cookie に入れるのは `session_id` という **ランダム UUID** だけ。ユーザー ID は載せない
+- サーバー側 `sessions` テーブルで `sessionId → { userId, ... }` を保持し、`session.userId` への代入はミドルウェア末尾の `UPDATE` で DB に書き戻す
 - Cookie には `httpOnly: true` を付け、JS からのアクセスを塞ぐ
 
-修正後、もう一度動作確認してください。
+#### Step 3: テーブルを作成する
+
+`scripts/init.js` を編集したので、テーブルを作り直します。
+
+```bash
+npm run database:init
+```
+
+Docker で動かしている場合は次のとおりです。
+
+```bash
+docker compose exec app npm run database:init
+```
+
+`CREATE TABLE IF NOT EXISTS` なので既存の `users` / `articles` / `comments` テーブルとそのデータは保持されます。
+
+#### Step 4: 動作確認
+
+ブラウザで次の3点を確認してください。
 
 1. ログインすると Cookie が `session_id` という UUID 1個だけになっていること
 2. その値を `1` に書き換えてリロードしても、サーバーの `sessions` テーブルにそんな ID は無いので未ログイン扱いになること
 3. ログアウトすると `session_id` Cookie が消え、サーバー側 `sessions` テーブルのレコードも削除されること
-
-> **本番ではどうする？** 全リクエストで DB ヒットするのは高負荷時のボトルネックになりやすいので、本番では **Redis や Memcached** のようなインメモリ KVS をセッションストアに使うのが定石です。Express の `express-session` も標準ストアは MemoryStore（プロセスローカル）で、本番には `connect-redis` 等を組み合わせます。本教材では学習環境を増やさないために SQLite で代用しています。
 
 ---
 
@@ -175,34 +204,54 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 ### サーバーサイドセッション
 
-Cookie にはランダムな session_id だけを置き、ユーザー情報（user_id・権限・最終アクセス時刻など）はサーバー側のストアに `sessionId → 中身` で持つ方式です。Cookie が改ざんされてもストアに無ければ未ログイン扱いになり、ログアウト時はストアから消すだけで即座に失効できます。古典的で堅い反面、複数台にスケールアウトするときはストアを共有する必要があります。
+![server side session](docs/server-side-session.png)
 
-よく使われる技術:
+**仕組み**
+Cookie にはランダムな `session_id`（UUID 等）だけを置き、ユーザー情報は `sessionId → { userId, ... }` の形でサーバー側ストアに持つ。リクエストごとに Cookie の `session_id` をキーにストアを引き、該当行があればその中身でユーザーを特定する。ストアには Redis / Memcached / RDB の `sessions` テーブルなどを使う。
 
-- セッションストア: **Redis**（最も一般的）、Memcached、RDB の `sessions` テーブル、Cookie ベースのフォールバックなど
-- ライブラリ: Node.js なら **express-session**、**iron-session**、Hono なら自前 Map か Redis クライアント、Rails なら **ActiveRecord::SessionStore** や **Redis::Store**、Django のデフォルトのデータベースバックエンド
+**解決する課題**
+本レクチャーで扱った「Cookie の値そのものを信用してしまう」問題を直接解決する。Cookie が書き換えられてもストアに該当 ID が無ければ未ログイン扱いになり、ログアウト時はストアから1行消すだけで **即座に失効** できる。
+
+**制約**
+全リクエストでストア参照が発生するため、ストアの可用性とレイテンシがそのままアプリの応答性能に効く。複数台にスケールアウトする場合は **ストアを共有** する必要があり、Redis などの外部ストアを別途運用するコストがかかる。
 
 ### 署名 Cookie
 
-Cookie に小さな状態（user_id 等）を載せ、サーバー秘密鍵による **HMAC 署名** を一緒に付けて改ざんを検知する方式です。サーバーが状態を持たないのでスケールが楽な反面、**失効が難しい** という弱点があります（ログアウトしても、攻撃者が事前にコピーしておいた Cookie はサーバー側から無効化できない）。
+![署名クッキー](docs/signed-cookie.png)
 
-よく使われる技術:
+**仕組み**
+Cookie に **状態そのもの**（`user_id` など）を載せ、サーバー秘密鍵で計算した **HMAC 署名** を一緒に付ける。受信時は同じ秘密鍵で HMAC を再計算し、付いてきた署名と一致するかだけを見る。秘密鍵を知らない攻撃者は正しい署名を作れないので、`user_id=1` のように中身を書き換えても検証で弾かれる。
 
-- **Rails のデフォルトセッション**（`config.session_store :cookie_store`）
-- **Django の signed_cookies バックエンド**
-- Node.js の **cookie-session**、Hono の **Signed Cookies**（`getSignedCookie` / `setSignedCookie`）
+**解決する課題**
+**セッションストアが完全に不要** になる。サーバーが保持するのは秘密鍵だけで、`sessionId → 中身` を引くための Redis や SQLite の `sessions` テーブルを置かなくてよい。各サーバーが独立に検証できるので水平スケールアウトしてもストア共有を考えずに済み、**ステートレス構成** と相性が良い。
+
+**制約**
+署名は秘密鍵が漏れない限り正しいまま=ログアウトしても無効化できないので **失効が難しい**。失効を実装するなら結局「失効済み ID のブロックリスト」を Redis に持つ羽目になる。また Cookie サイズ上限 〜4KB に縛られ、中身は読める（署名≠暗号化）ため秘匿情報は載せられない。
 
 ### JWT
 
-**JSON Web Token**（RFC 7519）。署名 Cookie の考え方を JSON ベースで規格化したもので、`Header.Payload.Signature` の3パートを `.` で連結した文字列を使います。Cookie だけでなく `Authorization: Bearer ...` ヘッダーで送ることも多く、フロントエンドとバックエンドが分離した SPA / モバイルアプリ / マイクロサービス間認証で広く使われています。
+![JWT](docs/jwt.png)
 
-署名 Cookie と同じく **失効が難しい** ため、有効期限を短く（例: アクセストークン 5〜15 分）設定し、**リフレッシュトークン** と組み合わせて使うのが前提です。
+**仕組み**
+**JSON Web Token**（RFC 7519）。署名 Cookie の発想を JSON ベースで規格化したもので、`Header.Payload.Signature` の3パートを `.` で連結した文字列を使う。Cookie だけでなく `Authorization: Bearer ...` ヘッダーに載せて送ることも多く、署名アルゴリズム（HS256・RS256 など）は Header に明記される。
 
-よく使われる技術:
+**解決する課題**
+署名 Cookie の発想を **Cookie 以外のチャネル** に広げる。フロント分離 SPA・モバイルアプリ・マイクロサービス間認証など Cookie が使えない場面でも、署名検証によるステートレス認証ができる。OAuth 2.0 のアクセストークンや OpenID Connect の ID トークンの実体も JWT で、認証基盤との連携が標準化されている。
 
-- ライブラリ: Node.js の **jsonwebtoken**、**jose**、Hono の `hono/jwt`
-- 認証基盤: **Auth0**、**Firebase Authentication**、**AWS Cognito**、**Supabase Auth**、**Clerk** などが発行する ID トークン / アクセストークン
-- プロトコル: **OAuth 2.0** のアクセストークン、**OpenID Connect** の ID トークンの実体が JWT
+**制約**
+署名 Cookie と同じく **失効が難しい**。実務では有効期限を短く（例: 5〜15 分）し、**リフレッシュトークン** とセットで使うのが前提で、リフレッシュ側はサーバー側ストアで管理するため完全ステートレスにはならない。`alg=none` 受理などの実装ミス脆弱性も多く、自前実装は避けて検証済みライブラリを使うのが鉄則。
+
+
+## 補足: 本番ではセッションストアにインメモリ DB を使う
+
+本教材では学習環境を増やしたくないので **SQLite の `sessions` テーブル** をストアとして使いましたが、本番では **Redis や Memcached** のような **インメモリ KVS** を使うのが定石です。理由は次のとおりです。
+
+- セッションはほぼ全リクエストで read/write が発生するので、ディスクベースの RDB だとボトルネックになりやすい
+- インメモリなら μs オーダーで読み書きでき、レイテンシ要件を満たしやすい
+- **TTL（有効期限切れで自動削除）** の仕組みが組み込みで用意されているので、`expires_at` を見ながら自前で掃除する必要が無い
+- 複数台にスケールアウトしてもストアを共有しやすい
+
+たとえば Express の `express-session` も標準ストアは MemoryStore（プロセスローカル・本番不可）で、本番では **`connect-redis`** などのアダプタを組み合わせて Redis にセッションを置くのが定番です。Rails も `cache_store` をセッションストアに使う場合は Redis / Memcached バックエンドが選ばれます。
 
 ## 次の章へ
 

@@ -1,8 +1,10 @@
 # 01 - 環境構築
 
-ナレッジ共有ツールのアプリです。
+全体のハンズオンで使うシステムを実際に起動してみましょう。アプリの全体像を把握することが目的です。次のレクチャーで問題を見つけて修正するためには、まずアプリの構造を知っておく必要があります。
 
-記事の投稿・閲覧・コメント、ユーザー登録、管理画面、ダッシュボードを備えた SSR Web アプリで、Node.js + Hono + SQLite で動作します。
+起動が完了すると次のような画面が表示します。
+
+![デモ](docs/screenshot.png)
 
 ## 技術構成
 
@@ -28,6 +30,8 @@
 
 ### Docker の場合
 
+[Docker Desktop](https://www.docker.com/ja-jp/products/docker-desktop/) をインストールしている前提で、次のコマンドを実行してください。
+
 ```bash
 docker compose watch
 ```
@@ -37,12 +41,18 @@ docker compose watch
 ```bash
 docker compose exec app npm run database:init    # テーブル作成（初回のみ）
 docker compose exec app npm run database:seed    # 初期データ投入（追記式・データがあればスキップ）
+```
+
+データをもとに戻したい場合は次のようにします。
+```bash
 docker compose exec app npm run database:reset   # 全消し → シード再投入
 ```
 
 DB ファイルはホスト側 `./data` に保存されるので、`docker compose down` してもデータは消えません。
 
 ### ローカル Node.js の場合
+
+[Node.js](https://nodejs.org/ja/download) と npm がインストールされている前提で、次のコマンドを実行してください。
 
 ```bash
 npm install
@@ -52,6 +62,11 @@ npm run dev             # 開発サーバー起動（ファイル変更で自動
 ```
 
 ブラウザで http://localhost:3000 にアクセスしてください。
+
+データをもとに戻したい場合は次のようにします。
+```bash
+npm run database:reset   # 全消し → シード再投入
+```
 
 ### アカウント
 
@@ -64,6 +79,7 @@ npm run dev             # 開発サーバー起動（ファイル変更で自動
 | suzuki@example.com | password | 一般ユーザー |
 | user1@example.com 〜 user27@example.com | password | 一般ユーザー |
 
+その他のデータはシードスクリプト（`scripts/seed.js`）を参照してください。
 
 ## ディレクトリ構成
 
