@@ -194,6 +194,15 @@ docker compose exec app npm run database:init
 
 注意点として、`httpOnly` は **「JS から Cookie を盗まれない」** ためのフラグであって、**「DevTools の Cookie エディタで書き換えられない」** ためのものではありません。本レクチャーの最初の攻撃（自分のセッションを偽る）は `httpOnly` が付いていても通ります。役割を取り違えないでください。
 
+
+## 補足: クッキーについて
+
+![リクエストとレスポンス](./docs/request-and-response.png)
+
+![クッキーの設定](./docs/set-cookie-with-response.png)
+
+![クッキーの送信](./docs/update-cookie-without-response.png)
+
 ## 補足: セッションの管理方法
 
 ログイン状態を持たせる方式は実務では主に3つです。どれを選んでも **「クライアントが書き換えられる値をサーバーが信用しない」** という大原則は変わりません。
@@ -204,7 +213,7 @@ docker compose exec app npm run database:init
 
 ### サーバーサイドセッション
 
-![server side session](docs/server-side-session.png)
+![server side session](./docs/server-side-session.png)
 
 **仕組み**
 Cookie にはランダムな `session_id`（UUID 等）だけを置き、ユーザー情報は `sessionId → { userId, ... }` の形でサーバー側ストアに持つ。リクエストごとに Cookie の `session_id` をキーにストアを引き、該当行があればその中身でユーザーを特定する。ストアには Redis / Memcached / RDB の `sessions` テーブルなどを使う。
@@ -217,7 +226,7 @@ Cookie にはランダムな `session_id`（UUID 等）だけを置き、ユー�
 
 ### 署名 Cookie
 
-![署名クッキー](docs/signed-cookie.png)
+![署名クッキー](./docs/signed-cookie.png)
 
 **仕組み**
 Cookie に **状態そのもの**（`user_id` など）を載せ、サーバー秘密鍵で計算した **HMAC 署名** を一緒に付ける。受信時は同じ秘密鍵で HMAC を再計算し、付いてきた署名と一致するかだけを見る。秘密鍵を知らない攻撃者は正しい署名を作れないので、`user_id=1` のように中身を書き換えても検証で弾かれる。
@@ -230,7 +239,7 @@ Cookie に **状態そのもの**（`user_id` など）を載せ、サーバー�
 
 ### JWT
 
-![JWT](docs/jwt.png)
+![JWT](./docs/jwt.png)
 
 **仕組み**
 **JSON Web Token**（RFC 7519）。署名 Cookie の発想を JSON ベースで規格化したもので、`Header.Payload.Signature` の3パートを `.` で連結した文字列を使う。Cookie だけでなく `Authorization: Bearer ...` ヘッダーに載せて送ることも多く、署名アルゴリズム（HS256・RS256 など）は Header に明記される。
