@@ -5,6 +5,8 @@ docs: true
 
 # XSS（Stored XSS）
 
+![XSS（Stored XSS）](./images/00-thumbnail.svg)
+
 記事のコメント欄が、投稿された **HTML やスクリプトをそのままブラウザで実行してしまう** Stored XSS の状態を題材にします。
 
 ログイン後、適当な記事のコメント欄に `<script>alert('XSS')</script>` や `<img src="x" onerror="alert('XSS')">` を投稿すると、ページを開いた瞬間に `alert` が走ります。一度投稿された時点で、その記事を開いた **すべての閲覧者のブラウザで実行される** のが Stored XSS の特徴です。
