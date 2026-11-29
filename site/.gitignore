@@ -1,34 +1,26 @@
 # build output
 dist/
+# generated types
 .astro/
-
 # dependencies
 node_modules/
-
+# generated docs pages (sync-lectures.mjs writes here)
+src/content/docs/
+# generated project ZIPs (build-downloads.mjs writes here)
+public/downloads/
+# generated live previews (build-previews.mjs writes here)
+public/preview/
+# generated lecture images (sync-lectures.mjs copies from sections/**/images)
+public/[0-9][0-9]-*/
+# misc
+.DS_Store
 # logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-
 # environment variables
 .env
 .env.production
-
-# macOS-specific files
-.DS_Store
-
 # jetbrains setting folder
 .idea/
-
-# generated lecture pages (synced from ../sections/)
-src/content/docs/01-environment/*/
-src/content/docs/02-auth/*/
-src/content/docs/03-injection/*/
-src/content/docs/04-performance/*/
-
-# generated public assets (synced from ../sections/ via PUBLIC_ASSETS whitelist)
-public/01-environment/
-public/02-auth/
-public/03-injection/
-public/04-performance/
