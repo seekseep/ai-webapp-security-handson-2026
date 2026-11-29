@@ -11,6 +11,12 @@ docs: true
 
 該当箇所は [app/routes/articles.js](./app/routes/articles.js) の `app.get('/')` ハンドラで、`SELECT articles.*` を `LIMIT` 無しで叩いています。`articles.body` には数百〜数千文字の Markdown 本文も含まれているため、DB の読み出し・ネット転送・HTML 生成・ブラウザ描画の **すべての層が件数に比例して重くなる** という、シード件数を増やした瞬間に詰まる典型構造です。
 
+リポジトリを取得していない人は、この節のアプリだけをここからダウンロードできます。
+
+:::download
+[この節を始めるときのファイル](./project.zip)
+:::
+
 ## TODO
 
 1. シード投入後 `/articles` を開き、初回ロードに **数秒以上** かかること、画面いっぱいに記事が並ぶことを確認する。DevTools の Network タブで Response の **Size** と **Time** を見る

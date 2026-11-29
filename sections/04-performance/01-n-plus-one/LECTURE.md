@@ -11,6 +11,12 @@ docs: true
 
 該当箇所は [app/routes/admin.js](./app/routes/admin.js) で、ユーザー一覧 1 本を取得したあと、`for` ループの中で各ユーザーの記事数を `db.prepare('SELECT COUNT(*) ...').get(u.id)` で 1 件ずつ集計しています。コードレビューで一番見かける N+1 の教科書どおりの形を扱います。
 
+リポジトリを取得していない人は、この節のアプリだけをここからダウンロードできます。
+
+:::download
+[この節を始めるときのファイル](./project.zip)
+:::
+
 ## TODO
 
 1. 管理者でログインして `/admin` を開き、サーバーターミナルに `[queries] GET /admin: 31` のような行が出ることを確認する

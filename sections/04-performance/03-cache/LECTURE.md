@@ -11,6 +11,12 @@ docs: true
 
 該当箇所は [app/routes/dashboard.js](./app/routes/dashboard.js) で、リクエストごとに `comments` を JOIN・GROUP BY する重い集計クエリ (`topCommentedArticles` / `topCommenters`) が走っています。`comments` テーブルには 100 万行が入っており、`article_id` / `user_id` にインデックスも無いため、毎回 100 万行を舐めて集計し直しています。秒単位ではほとんど値が変わらない集計を、その都度律儀に再計算しているという無駄を扱います。
 
+リポジトリを取得していない人は、この節のアプリだけをここからダウンロードできます。
+
+:::download
+[この節を始めるときのファイル](./project.zip)
+:::
+
 ## TODO
 
 1. アプリを起動して `/dashboard` を **5 回連続で開き**、サーバーターミナルに毎回 `[dashboard] 900ms` 前後の行が出ることを確認する

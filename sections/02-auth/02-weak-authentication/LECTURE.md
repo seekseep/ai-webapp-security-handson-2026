@@ -11,6 +11,12 @@ docs: true
 
 該当箇所は [app/middleware/session.js](./app/middleware/session.js) と [app/routes/auth.js](./app/routes/auth.js) で、サーバー側ストアを持たず、Cookie の値をそのまま `currentUser` を引くキーとして使っている構造になっています。「クライアントが書き換えられる値をサーバーが信用してよいか」という認証設計の根本に直結する、最もシンプルな失敗例を扱います。
 
+リポジトリを取得していない人は、この節のアプリだけをここからダウンロードできます。
+
+:::download
+[この節を始めるときのファイル](./project.zip)
+:::
+
 ## TODO
 
 1. 自分のアカウント (`tanaka@example.com` / `password`) でログインしたあと、ブラウザの DevTools から Cookie `user_id` を `1` に書き換えてリロードし、`admin@example.com` に化けて管理画面に入れることを確認する
