@@ -11,6 +11,12 @@ docs: true
 
 該当箇所は [app/routes/users.js](./app/routes/users.js) で、`requireAuth()` ミドルウェアで「ログインしているか」だけを確認しており、`currentUser.id === Number(id)` のような **リソースの所有者かどうか** を照合する処理が一切ありません。OWASP Top 10 で連年首位の Broken Access Control の中でも、最も典型的な水平権限の不備 (IDOR) を扱います。
 
+リポジトリを取得していない人は、この節のアプリだけをここからダウンロードできます。
+
+:::download
+[この節を始めるときのファイル](./project.zip)
+:::
+
 ## TODO
 
 1. `tanaka@example.com` でログインし、ブラウザのアドレスバーに `/users/1` 〜 `/users/30` を順に入力して、**他人のメールアドレスや登録日** まで見えてしまうことを確認する
