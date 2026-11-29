@@ -55,8 +55,12 @@ AIで Web アプリを作れるようになったが、コードの中身や安�
 
 ```text
 /README.md              リポジトリ全体の説明
+/CLAUDE.md              作業するときの決まり（ここを読む入口）
 /.claude/AGENTS.md      本ファイル（プロジェクト方針）
+/.claude/skills/genfig/ 図を描くスキル（サブモジュール）
 /TODO.md                各レクチャーの作成状況管理
+/site/                  教材サイト（Starlight。GitHub Pages に公開）
+/tools/copy-lecture.sh  レクチャーのディレクトリをコピーする
 /sections/              セクション群
   01-environment/       セクション
     01-environment/     レクチャー
@@ -65,6 +69,7 @@ AIで Web アプリを作れるようになったが、コードの中身や安�
       docker-compose.yml
       README.md         プロジェクト説明（起動方法・構成・問題のあるファイル）
       LECTURE.md        レクチャー本文（TODO / 学ぶこと / 説明）
+      docs/             本文の画像（スクリーンショットなど。ZIP には入れない）
       app/              アプリケーション本体
       scripts/          DB スクリプト（init.js, seed.js）
       data/             SQLite ファイル置き場（実行後に生成）
@@ -399,3 +404,67 @@ CMD で `--watch` は使わない。再起動は Compose Watch の `sync+restart
   - `app/lib/cache.js` を新規作成（`Map` ベースの簡易キャッシュ：`get(key)` / `set(key, value, ttlMs)` / `clear()` / `getOrLoad(key, ttlMs, loader)`）
   - ダッシュボードを TTL 30 秒のキャッシュで包み、2 回目以降が10ms 未満になることを確認
 - **学習ポイント：** キャッシュの3大難所 — (1) 無効化（書き込み時にどう壊すか）、(2) データ整合性（古いデータが見える期間）、(3) thundering herd（同時 TTL 切れで全員が DB 直撃）。インメモリ Map と本番の Redis/Memcached の違い、CDN/HTTP キャッシュ層との住み分け
+
+## handson-builder の骨格
+
+handson-builder スキル（`seekseep/handson-builder`）の骨格（`sections/` ＋ Starlight の `site/`）を使っている。
+スタックは Docker 系（Node.js + SQLite）、レクチャーは project 方式（レクチャーの直下に `package.json`）。
+配布 ZIP のルートフォルダは `<sec>-<lec>/`（例: `03-injection-01-sqli/`）。
+
+### テンプレと違うところ
+
+テンプレは「節のディレクトリ＝その節を終えた時点のプロジェクト」で、前の節と比べて `::diff` / `::tree` を出す。
+このリポジトリは課題型で、**レクチャーのディレクトリは「問題を仕込んだ、その節を始めるときのアプリ」** になっている。
+前の節から育てるのではなく、どのレクチャーも `01-environment/01-environment` をコピーして問題を仕込んで作る。
+直したあとのコードはリポジトリに置かない。そのため:
+
+- `./project.zip` は「その節を始めるときのファイル」として、本文の導入のあとに置く（`./start.zip` は前の節の
+  アプリになってしまうので使わない）
+- `::diff` / `::tree` は使わない（前の節との差は「別の問題を仕込んだ差」で、受講者が直す差分ではない）。
+  直すコードは本文に手で書く
+- 本文の画像は `images/` ではなく、レクチャーの `docs/` に置いている（`site/scripts/libs/naming.mjs` で ZIP から外している）。
+  Sharp で落ちるアニメ GIF は `site/scripts/libs/links.mjs` の `PUBLIC_ASSETS` で `site/public/` に逃がす
+- 新しいレクチャーは `tools/copy-lecture.sh sections/01-environment/01-environment sections/<sec>/<lec>` でコピーしてから問題を仕込む
+
+## スキル（サブモジュール）
+
+教材づくりで使うスキルは `.claude/skills/<name>` にサブモジュールで入れている。
+
+| パス | リポジトリ |
+|---|---|
+| `.claude/skills/genfig` | `seekseep/genfig-skill` |
+
+- clone するときは `git clone --recurse-submodules`、clone 済みなら `git submodule update --init`
+- スキルを直すときは、スキルのリポジトリに PR を出してマージし、`git submodule update --remote` で上げてからコミットする
+- 図を足すときは genfig で `images/NN-xxx.py` から同じ名前の `.svg` を作る（`images/` も ZIP には入らない）。`.py` はリポジトリの中の genfig を読む
+  （`sys.path.insert(0, str(next(p / ".claude/skills/genfig" for p in Path(__file__).resolve().parents if (p / ".claude/skills/genfig").is_dir())))`）
+
+## 本文の書き方（センチネル）
+
+書き方の一覧は handson-builder の `references/conventions.md`。よく使うもの:
+
+- その節のアプリの ZIP は `:::download` ＋ `[...](./project.zip)` で配る
+- どこに書くかを示すコードは `:::code`、よくある質問は `:::faq`、注意は `:::warning` / `:::danger` / `:::notice`
+- 本文の構成（TODO / 学ぶこと / 説明）はいまのまま。新しく書く節も、ほかの節とそろえる
+
+## サイト（site/）の開発
+
+パッケージマネージャは **pnpm**（`site/package.json` の `packageManager` で固定）。レクチャー側は npm のまま。
+
+```sh
+cd site
+pnpm install
+pnpm run dev      # http://localhost:4321（predev で previews / sync / downloads が走る）
+pnpm run build    # 本番ビルド
+```
+
+- ZIP は `git ls-files --cached --others --exclude-standard` の結果を使う。
+  `.gitignore` 済みのもの（`node_modules/`・`data/database.sqlite` など）は入らない
+- 公開 URL は `https://seekseep.github.io/ai-webapp-security-handson-2026/`（`site/astro.config.mjs` の `site` / `base`）。変えない
+
+## サイトへの公開ルール
+
+- frontmatter に `docs: true` を持つマークダウンだけが `site/scripts/sync-lectures.mjs` に拾われる
+- 文章は必ず `sections/` 側に書く。`site/src/content/docs/` は自動生成なので直接編集しない
+- 相対リンクは sync スクリプトが自動変換する（他の節 → サイト内 URL、ソースコード → GitHub blob、
+  `./project.zip` → その節の ZIP）
