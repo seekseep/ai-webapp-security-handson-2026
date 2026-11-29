@@ -55,7 +55,7 @@ AIで Web アプリを作れるようになったが、コードの中身や安�
 
 ```text
 /README.md              リポジトリ全体の説明
-/AGENTS.md              本ファイル（プロジェクト方針）
+/.claude/AGENTS.md      本ファイル（プロジェクト方針）
 /TODO.md                各レクチャーの作成状況管理
 /sections/              セクション群
   01-environment/       セクション

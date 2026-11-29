@@ -37,7 +37,7 @@ export default defineConfig({
         { label: '注意事項', link: '/legal/' },
       ],
       editLink: {
-        baseUrl: `${repoUrl}/edit/main/docs-site/`,
+        baseUrl: `${repoUrl}/edit/main/`,
       },
       lastUpdated: true,
     }),
