@@ -11,9 +11,9 @@ data/database.sqlite-wal
 .idea/
 *.log
 
-# Astro docs site (docs-site/)
-docs-site/node_modules/
-docs-site/dist/
-docs-site/.astro/
+# Astro docs site (site/)
+site/node_modules/
+site/dist/
+site/.astro/
 # sync-lectures.mjs が sections/ から生成するすべての content (単一情報源は sections/ 側)
-docs-site/src/content/docs/
+site/src/content/docs/

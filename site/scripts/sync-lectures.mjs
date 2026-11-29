@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * リポジトリ全体のマークダウンから frontmatter に `docs: true` を持つものだけを
- * 拾い、docs-site/src/content/docs/ 配下のサイトページを生成する。
+ * 拾い、site/src/content/docs/ 配下のサイトページを生成する。
  *
  * 採用される source/destination の対応 (規約):
  *   ROOT/README.md                  → docs/index.md             (/)
@@ -24,18 +24,18 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
-const DOCS_DIR = path.join(ROOT, 'docs-site', 'src', 'content', 'docs');
-const PUBLIC_DIR = path.join(ROOT, 'docs-site', 'public');
+const DOCS_DIR = path.join(ROOT, 'site', 'src', 'content', 'docs');
+const PUBLIC_DIR = path.join(ROOT, 'site', 'public');
 const REPO = 'https://github.com/seekseep/ai-webapp-security-handson-2026';
 const MAX_FILE_BYTES = 200 * 1024;
 const PUBLISH_FLAG = 'docs';
 
 // Astro の画像最適化 (Sharp) でビルドが落ちるなど、src/content/docs/ 経由で
-// 載せられないアセットを docs-site/public/ に置き、Markdown 内の参照を
+// 載せられないアセットを site/public/ に置き、Markdown 内の参照を
 // 絶対 URL に書き換えるための whitelist。
 // 値はファイル名 (拡張子込みの basename) で指定する。sections 配下の各レクチャー
 // 直下にある docs/ を走査し、basename が一致するファイルを
-// docs-site/public/<sec>/<lec>/docs/<file> にコピーする。
+// site/public/<sec>/<lec>/docs/<file> にコピーする。
 const PUBLIC_ASSETS = new Set([
   // アニメ GIF はフレーム合計が Sharp の pixel 上限を超え `CouldNotTransformImage` になる
   'write-cookie.gif',
@@ -43,7 +43,7 @@ const PUBLIC_ASSETS = new Set([
 
 let ASTRO_BASE = '';
 async function loadAstroBase() {
-  const cfg = await readFile(path.join(ROOT, 'docs-site', 'astro.config.mjs'), 'utf8');
+  const cfg = await readFile(path.join(ROOT, 'site', 'astro.config.mjs'), 'utf8');
   const m = cfg.match(/^\s*base:\s*['"]([^'"]+)['"]/m);
   ASTRO_BASE = m ? m[1].replace(/\/+$/, '') : '';
 }
@@ -306,7 +306,7 @@ async function copyPublicAssets() {
     const dest = path.join(PUBLIC_DIR, ...t.destRel.split('/'));
     await mkdir(path.dirname(dest), { recursive: true });
     await cp(abs, dest);
-    console.log(`[sync-lectures] ${relPosix} -> docs-site/public/${t.destRel}`);
+    console.log(`[sync-lectures] ${relPosix} -> site/public/${t.destRel}`);
   }
 }
 
@@ -365,7 +365,7 @@ async function findPublishableMarkdown() {
   const it = glob('**/*.md', {
     cwd: ROOT,
     exclude: (rel) => rel === 'node_modules' || rel.startsWith('node_modules/')
-      || rel.startsWith('docs-site/') || rel.startsWith('.git/'),
+      || rel.startsWith('site/') || rel.startsWith('.git/'),
   });
   const all = [];
   for await (const rel of it) all.push(rel.split(path.sep).join('/'));
