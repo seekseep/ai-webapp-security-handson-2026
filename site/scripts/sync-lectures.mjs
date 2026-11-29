@@ -1,239 +1,76 @@
 #!/usr/bin/env node
 /**
- * リポジトリ全体のマークダウンから frontmatter に `docs: true` を持つものだけを
- * 拾い、site/src/content/docs/ 配下のサイトページを生成する。
+ * リポジトリルート配下のマークダウンから frontmatter に `docs: true` を持つものだけを
+ * 拾い、src/content/docs/ 配下のサイトページを生成する。
  *
- * 採用される source/destination の対応 (規約):
- *   ROOT/README.md                  → docs/index.md             (/)
+ * 採用される source/destination の対応 (規約。パスは ROOT=リポジトリルート相対):
+ *   README.md                       → docs/index.md             (/)
  *   sections/README.md              → docs/getting-started.md   (/getting-started/)
- *   sections/<name>.md              → docs/<name>.md            (/<name>/)        例: LEGAL.md → /legal/
+ *   sections/<name>.md              → docs/<name>.md            (/<name>/)        例: DOCKER.md → /docker/
  *   sections/<sec>/README.md        → docs/<sec>/index.md       (/<sec>/)
  *   sections/<sec>/<lec>/LECTURE.md → docs/<sec>/<lec>.md       (/<sec>/<lec>/)   サイドバーには 1 ファイルとして並ぶ
  *
  * frontmatter で title / sidebar.label / sidebar.order を上書きできる。
  * sidebar.order は LECTURE.md に限り、ディレクトリ名 (`01-...`) からデフォルト値を導出する。
- * 本文中の相対リンクは:
- *   - 同期対象のマークダウン → 対応するサイト URL (相対) に変換
- *   - sections/ 配下のソースコードや他リソース → GitHub blob URL に変換
- *   - リポジトリルート直下のファイル (TODO.md, AGENTS.md など) → GitHub blob URL に変換
+ * 本文中の相対リンク・画像の書き換えは libs/links.mjs が担う。
+ *
+ * REPO（GitHub URL）と base は astro.config.mjs から読む (libs/astro-config.mjs)。
  */
 
 import { cp, glob, mkdir, readdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, '..', '..');
-const DOCS_DIR = path.join(ROOT, 'site', 'src', 'content', 'docs');
-const PUBLIC_DIR = path.join(ROOT, 'site', 'public');
-const REPO = 'https://github.com/seekseep/ai-webapp-security-handson-2026';
+import { loadAstroConfig } from './libs/astro-config.mjs';
+import { parseFrontmatter } from './libs/frontmatter.mjs';
+import { PUBLIC_ASSETS, publicTargetFor, transformLinks } from './libs/links.mjs';
+import {
+  buildFrontmatter,
+  extractDescription,
+  parseLectureOrder,
+  stripLeadingH1,
+} from './libs/markdown.mjs';
+import { previousProjectLecture } from './libs/lectures.mjs';
+import { downloadUrlFor, parseLectureRel } from './libs/naming.mjs';
+import { DOCS_DIR, PUBLIC_DIR, REPO_SUBDIR, ROOT } from './libs/paths.mjs';
+import { expandSentinels } from './libs/sentinels.mjs';
+
 const MAX_FILE_BYTES = 200 * 1024;
 const PUBLISH_FLAG = 'docs';
 
-// Astro の画像最適化 (Sharp) でビルドが落ちるなど、src/content/docs/ 経由で
-// 載せられないアセットを site/public/ に置き、Markdown 内の参照を
-// 絶対 URL に書き換えるための whitelist。
-// 値はファイル名 (拡張子込みの basename) で指定する。sections 配下の各レクチャー
-// 直下にある docs/ を走査し、basename が一致するファイルを
-// site/public/<sec>/<lec>/docs/<file> にコピーする。
-const PUBLIC_ASSETS = new Set([
-  // アニメ GIF はフレーム合計が Sharp の pixel 上限を超え `CouldNotTransformImage` になる
-  'write-cookie.gif',
-]);
-
-let ASTRO_BASE = '';
-async function loadAstroBase() {
-  const cfg = await readFile(path.join(ROOT, 'site', 'astro.config.mjs'), 'utf8');
-  const m = cfg.match(/^\s*base:\s*['"]([^'"]+)['"]/m);
-  ASTRO_BASE = m ? m[1].replace(/\/+$/, '') : '';
-}
-
 /**
- * PUBLIC_ASSETS 対象のソースパスから、サイト URL と public/ 配下の出力先を導く。
- * `sections/<sec>/<lec>/docs/<file>` → `{ url: '<base>/<sec>/<lec>/docs/<file>', dest: 'public/<sec>/<lec>/docs/<file>' }`
+ * レクチャーの source dir が配布 ZIP を持つなら、その URL を返す。対象でなければ null。
+ * naming.mjs の命名規約 (<sec>-<lec>.zip) を build-downloads.mjs と共有する。
+ * 本文中に手書きした `./project.zip` リンクを transformLinks でこの URL に差し替えるために使う。
+ *
+ * build-downloads.mjs は project 方式 (package.json) と example 方式 (example/index.html) の
+ * どちらにも ZIP を出すので、両方を対象にする。
  */
-function publicTargetFor(resolved) {
-  const m = resolved.match(/^sections\/([\w-]+\/[\w-]+\/docs\/.+)$/);
-  if (!m) return null;
-  return { url: `${ASTRO_BASE}/${m[1]}`, destRel: m[1] };
-}
+const ZIP_MARKERS = ['package.json', 'example/index.html', 'example/vba', 'example/gas'];
 
-function parseScalar(val) {
-  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-    return val.slice(1, -1);
-  }
-  if (val === 'true') return true;
-  if (val === 'false') return false;
-  if (val === 'null' || val === '~') return null;
-  if (/^-?\d+$/.test(val)) return Number(val);
-  return val;
-}
-
-/**
- * 簡易 YAML フロントマターパーサー。
- * フラットなキーと、1 段ネストしたブロック (例: `sidebar: { order, label }`) のみを扱う。
- */
-function parseFrontmatter(content) {
-  const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  if (!m) return { data: {}, body: content };
-  const data = {};
-  let currentParent = null;
-  for (const line of m[1].split(/\r?\n/)) {
-    if (line.trim() === '') { currentParent = null; continue; }
-    const nested = line.match(/^[ \t]+([\w-]+):\s*(.*)$/);
-    if (nested && currentParent) {
-      data[currentParent][nested[1]] = parseScalar(nested[2].trim());
-      continue;
+async function resolveDownloadUrl(sourceDir, base) {
+  const parsed = parseLectureRel(sourceDir);
+  if (!parsed) return null;
+  for (const marker of ZIP_MARKERS) {
+    try {
+      await stat(path.join(ROOT, sourceDir, ...marker.split('/')));
+      return downloadUrlFor(base, parsed.sec, parsed.lec);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
     }
-    const top = line.match(/^([\w-]+):\s*(.*)$/);
-    if (!top) { currentParent = null; continue; }
-    const val = top[2].trim();
-    if (val === '') {
-      data[top[1]] = {};
-      currentParent = top[1];
-    } else {
-      data[top[1]] = parseScalar(val);
-      currentParent = null;
-    }
-  }
-  return { data, body: content.slice(m[0].length) };
-}
-
-function extractDescription(content) {
-  const lines = content.split('\n');
-  let foundH1 = false;
-  const buffer = [];
-  for (const line of lines) {
-    if (!foundH1) {
-      if (/^#[ \t]/.test(line)) foundH1 = true;
-      continue;
-    }
-    if (line.trim() === '') {
-      if (buffer.length > 0) break;
-      continue;
-    }
-    if (/^#/.test(line)) break;
-    buffer.push(line.trim());
-    if (buffer.join(' ').length > 160) break;
-  }
-  const text = buffer.join(' ').replace(/\s+/g, ' ').trim();
-  return text ? text.slice(0, 160) : undefined;
-}
-
-function stripLeadingH1(content) {
-  return content.replace(/^\s*#[ \t]+.+?(?:\r?\n)+/, '');
-}
-
-function parseLectureOrder(lecture) {
-  const m = lecture.match(/^(\d+)-/);
-  return m ? Number(m[1]) : 99;
-}
-
-function relativeUrl(fromUrl, toUrl, hash = '') {
-  const fromSegs = fromUrl.replace(/^\/|\/$/g, '').split('/').filter(Boolean);
-  const toSegs = toUrl.replace(/^\/|\/$/g, '').split('/').filter(Boolean);
-  let i = 0;
-  while (i < fromSegs.length && i < toSegs.length && fromSegs[i] === toSegs[i]) i++;
-  const ups = fromSegs.length - i;
-  const downs = toSegs.slice(i);
-  let rel;
-  if (ups === 0 && downs.length === 0) {
-    rel = './';
-  } else if (ups === 0) {
-    rel = './' + downs.join('/') + '/';
-  } else {
-    rel = '../'.repeat(ups) + (downs.length > 0 ? downs.join('/') + '/' : '');
-  }
-  return rel + hash;
-}
-
-/**
- * 既知のサイト内ターゲットへのマッピング。
- * resolved (リポジトリルートからの POSIX 相対) を、サイト URL に変換する。
- * 一致しなければ null を返す。
- */
-function resolveSiteUrl(resolved, isDirLink) {
-  // ファイル形式の単一情報源
-  if (resolved === 'sections/README.md') return '/getting-started/';
-
-  // sections 直下の単発ページ (LEGAL.md, DOCKER.md, HOST.md, TOOLS.md など)
-  let m = resolved.match(/^sections\/([\w-]+)\.md$/);
-  if (m && m[1] !== 'README') return `/${m[1].toLowerCase()}/`;
-
-  m = resolved.match(/^sections\/([\w-]+)\/README\.md$/);
-  if (m) return `/${m[1]}/`;
-
-  m = resolved.match(/^sections\/([\w-]+)\/([\w-]+)\/LECTURE\.md$/i);
-  if (m) return `/${m[1]}/${m[2]}/`;
-
-  m = resolved.match(/^sections\/([\w-]+)\/([\w-]+)\/README\.md$/i);
-  if (m) return `/${m[1]}/${m[2]}/readme/`;
-
-  // ディレクトリリンク
-  if (isDirLink) {
-    m = resolved.match(/^sections\/([\w-]+)\/([\w-]+)$/);
-    if (m) return `/${m[1]}/${m[2]}/`;
-    m = resolved.match(/^sections\/([\w-]+)$/);
-    if (m) return `/${m[1]}/`;
   }
   return null;
 }
 
-function transformLinks(content, sourceDir, sourceSiteUrl) {
-  return content.replace(/(\[[^\]]*\])\(([^)\s]+)(\s+"[^"]*")?\)/g, (match, label, rawTarget, title) => {
-    const target = rawTarget.trim();
-    const titlePart = title || '';
-
-    if (/^(https?:|mailto:|tel:|#)/i.test(target)) return match;
-    if (target.startsWith('/')) return match;
-
-    const [pathPart, hashPart = ''] = target.split('#', 2);
-    const hash = hashPart ? `#${hashPart}` : '';
-    const isDirLink = pathPart.endsWith('/');
-    const resolved = path.posix.normalize(path.posix.join(sourceDir, pathPart)).replace(/\/$/, '');
-
-    if (PUBLIC_ASSETS.has(path.posix.basename(resolved))) {
-      const t = publicTargetFor(resolved);
-      if (t) return `${label}(${t.url}${hash}${titlePart})`;
-    }
-
-    if (!target.startsWith('./') && !target.startsWith('../')) return match;
-    if (resolved.startsWith('..') || resolved === '..') return match;
-
-    const toUrl = resolveSiteUrl(resolved, isDirLink);
-    if (toUrl) {
-      return `${label}(${relativeUrl(sourceSiteUrl, toUrl, hash)}${titlePart})`;
-    }
-
-    if (resolved.startsWith('sections/')) {
-      return `${label}(${REPO}/blob/main/${resolved}${hash}${titlePart})`;
-    }
-
-    if (!resolved.includes('/') && resolved.length > 0) {
-      return `${label}(${REPO}/blob/main/${resolved}${hash}${titlePart})`;
-    }
-
-    return match;
-  });
-}
-
-function yamlEscape(s) {
-  if (s === undefined || s === null) return '""';
-  return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-function buildFrontmatter({ title, description, sidebarOrder, sidebarLabel, editUrl }) {
-  const lines = ['---'];
-  lines.push(`title: ${yamlEscape(title)}`);
-  if (description) lines.push(`description: ${yamlEscape(description)}`);
-  if (sidebarOrder !== undefined || sidebarLabel) {
-    lines.push('sidebar:');
-    if (sidebarOrder !== undefined) lines.push(`  order: ${sidebarOrder}`);
-    if (sidebarLabel) lines.push(`  label: ${yamlEscape(sidebarLabel)}`);
-  }
-  if (editUrl) lines.push(`editUrl: ${yamlEscape(editUrl)}`);
-  lines.push('---', '', '');
-  return lines.join('\n');
+/**
+ * 本文の `./start.zip`（その節を始める状態）の差し替え先。前の節を終えた状態の ZIP。
+ * 前の節（libs/lectures.mjs の previousProjectLecture）が無いか、ZIP を持たなければ null
+ * （`./start.zip` は書き換えずに残る）。
+ */
+async function resolveStartUrl(sourceDir, base) {
+  if (!parseLectureRel(sourceDir)) return null;
+  const prev = previousProjectLecture(sourceDir);
+  return prev ? resolveDownloadUrl(prev, base) : null;
 }
 
 async function syncFile({
@@ -243,6 +80,7 @@ async function syncFile({
   outputFile,
   defaultSidebarOrder,
   editPath,
+  config,
 }) {
   const stats = await stat(sourceFile);
   if (stats.size > MAX_FILE_BYTES) {
@@ -254,7 +92,28 @@ async function syncFile({
   const { data: srcFm, body: bodyAfterFm } = parseFrontmatter(raw);
   const title = srcFm.title || '名称不明';
   const description = srcFm.description || extractDescription(bodyAfterFm);
-  const body = transformLinks(stripLeadingH1(bodyAfterFm), sourceDir, sourceSiteUrl);
+  const downloadUrl = await resolveDownloadUrl(sourceDir, config.base);
+  const startUrl = await resolveStartUrl(sourceDir, config.base);
+  let body = transformLinks(stripLeadingH1(bodyAfterFm), {
+    sourceDir,
+    sourceSiteUrl,
+    repo: config.repo,
+    base: config.base,
+    downloadUrl,
+    startUrl,
+  });
+
+  // `::codeview` / `::assets` / `::preview` センチネルを、実ファイルから生成したブロックに展開する。
+  // レクチャー以外（トップページ・章の概要）でも呼ぶ。そちらで使えるのは行き先を明示した
+  // `::preview{src="<sec>/<lec>"}` だけで、他は警告を出して消える。
+  const lecture = parseLectureRel(sourceDir);
+  body = await expandSentinels(body, {
+    lectureAbsDir: path.join(ROOT, ...sourceDir.split('/')),
+    sec: lecture?.sec,
+    lec: lecture?.lec,
+    base: config.base,
+    where: sourceDir,
+  });
 
   const sidebar = srcFm.sidebar || {};
   const sidebarOrder = sidebar.order ?? defaultSidebarOrder;
@@ -265,7 +124,7 @@ async function syncFile({
     description,
     sidebarOrder,
     sidebarLabel,
-    editUrl: editPath ? `${REPO}/edit/main/${editPath}` : undefined,
+    editUrl: editPath && config.repo ? `${config.repo}/edit/main/${editPath}` : undefined,
   });
 
   await mkdir(path.dirname(outputFile), { recursive: true });
@@ -290,7 +149,7 @@ async function syncSiblingDocsDir(sourceDir, outputFile) {
   console.log(`[sync-lectures] ${path.relative(ROOT, sourceDocsDir)}/ -> ${path.relative(ROOT, outputDocsDir)}/`);
 }
 
-async function copyPublicAssets() {
+async function copyPublicAssets(base) {
   const it = glob('sections/*/*/docs/**', { cwd: ROOT });
   for await (const rel of it) {
     const relPosix = rel.split(path.sep).join('/');
@@ -298,7 +157,7 @@ async function copyPublicAssets() {
     const abs = path.join(ROOT, relPosix);
     const stats = await stat(abs);
     if (!stats.isFile()) continue;
-    const t = publicTargetFor(relPosix);
+    const t = publicTargetFor(relPosix, base);
     if (!t) {
       console.warn(`[sync-lectures] PUBLIC_ASSETS basename matched but path shape unsupported: ${relPosix}`);
       continue;
@@ -306,7 +165,28 @@ async function copyPublicAssets() {
     const dest = path.join(PUBLIC_DIR, ...t.destRel.split('/'));
     await mkdir(path.dirname(dest), { recursive: true });
     await cp(abs, dest);
-    console.log(`[sync-lectures] ${relPosix} -> site/public/${t.destRel}`);
+    console.log(`[sync-lectures] ${relPosix} -> public/${t.destRel}`);
+  }
+}
+
+// section 内の画像 (`sections/<sec>/<lec>/images/*`) を public/<sec>/<lec>/images/ に
+// コピーする。links.mjs が画像参照を base 相対 URL に書き換えるので、GitHub に push
+// しなくてもローカル dev・本番の両方で画像が表示される。genfig の .py などは除く。
+const IMAGE_EXT = new Set(['.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif']);
+
+async function copyLectureImages() {
+  const it = glob('sections/*/*/images/**', { cwd: ROOT });
+  for await (const rel of it) {
+    const relPosix = rel.split(path.sep).join('/');
+    if (!IMAGE_EXT.has(path.posix.extname(relPosix).toLowerCase())) continue;
+    const abs = path.join(ROOT, relPosix);
+    const stats = await stat(abs);
+    if (!stats.isFile()) continue;
+    // sections/<sec>/<lec>/images/... → public/<sec>/<lec>/images/...
+    const destRel = relPosix.replace(/^sections\//, '');
+    const dest = path.join(PUBLIC_DIR, ...destRel.split('/'));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(abs, dest);
   }
 }
 
@@ -336,12 +216,10 @@ function deriveDestination(srcRel) {
   if (srcRel === 'sections/README.md') {
     return { outputPath: 'getting-started.md', slug: '/getting-started/' };
   }
-  // sections/<name>.md (例: LEGAL.md → /legal/)
   if (parts[0] === 'sections' && parts.length === 2) {
     const name = file.replace(/\.md$/i, '').toLowerCase();
     return { outputPath: `${name}.md`, slug: `/${name}/` };
   }
-  // sections/<sec>(/<lec>...)/README.md → ディレクトリの index ページ
   if (parts[0] === 'sections' && file === 'README.md' && parts.length >= 3) {
     const inner = parts.slice(1, -1);
     return {
@@ -349,7 +227,6 @@ function deriveDestination(srcRel) {
       slug: '/' + inner.join('/') + '/',
     };
   }
-  // sections/<sec>/<lec>/LECTURE.md → 親ディレクトリ直下の 1 ファイル
   if (parts[0] === 'sections' && file === 'LECTURE.md' && parts.length >= 3) {
     const inner = parts.slice(1, -1);
     return {
@@ -362,10 +239,15 @@ function deriveDestination(srcRel) {
 }
 
 async function findPublishableMarkdown() {
+  // ROOT 直下のアプリ・生成物ディレクトリは走査しない。
+  // 対象は実質 README.md と sections/** のみ。
+  const SKIP_TOP = new Set(['node_modules', '.git', 'site', 'dist', '.astro']);
   const it = glob('**/*.md', {
     cwd: ROOT,
-    exclude: (rel) => rel === 'node_modules' || rel.startsWith('node_modules/')
-      || rel.startsWith('site/') || rel.startsWith('.git/'),
+    exclude: (rel) => {
+      const top = rel.split(path.sep)[0];
+      return SKIP_TOP.has(top);
+    },
   });
   const all = [];
   for await (const rel of it) all.push(rel.split(path.sep).join('/'));
@@ -381,11 +263,17 @@ async function findPublishableMarkdown() {
   return result;
 }
 
-async function main() {
-  await loadAstroBase();
+/**
+ * ROOT 配下の `docs: true` マークダウンを src/content/docs/ に一括同期する。
+ * CLI (`node scripts/sync-lectures.mjs`) からも、dev 監視インテグレーション
+ * (src/integrations/lecture-sync.mjs) からも呼べるよう export する。
+ */
+export async function syncLectures() {
+  const config = await loadAstroConfig();
   await cleanDocsDir();
   await mkdir(DOCS_DIR, { recursive: true });
-  await copyPublicAssets();
+  await copyPublicAssets(config.base);
+  await copyLectureImages();
 
   for (const srcRel of await findPublishableMarkdown()) {
     const dest = deriveDestination(srcRel);
@@ -401,7 +289,9 @@ async function main() {
       sourceSiteUrl: dest.slug,
       outputFile,
       defaultSidebarOrder: dest.defaultSidebarOrder,
-      editPath: srcRel,
+      // editUrl は実ファイルのリポジトリ相対パスを指すので REPO_SUBDIR を前置する。
+      editPath: path.posix.join(REPO_SUBDIR, srcRel),
+      config,
     });
     await syncSiblingDocsDir(sourceDir, outputFile);
   }
@@ -409,7 +299,10 @@ async function main() {
   console.log('[sync-lectures] done');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// CLI として直接実行されたときだけ走らせる（import 時に副作用を出さない）。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  syncLectures().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
