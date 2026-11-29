@@ -5,6 +5,8 @@ docs: true
 
 # 不十分な認証
 
+![不十分な認証](./images/00-thumbnail.svg)
+
 ログイン状態の保持に Cookie の `user_id` を直書きしている、**サーバーが Cookie の値そのものを認証情報として信用してしまっている** 状態を題材にします。
 
 一般ユーザー (`tanaka@example.com`) でログインしたあと、[DevTools](https://developer.chrome.com/docs/devtools/open?hl=ja) で `user_id` Cookie の値を `1` に書き換えてリロードするだけで、管理者 (`admin@example.com`) に化けて `/admin` まで開けてしまいます。パスワードも何も知らないまま、です。
