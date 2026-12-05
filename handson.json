@@ -1,7 +1,9 @@
 {
   "title": "Webアプリケーションのセキュリティ入門",
   "description": "Web アプリケーションのセキュリティとパフォーマンスを手を動かして学ぶハンズオン教材",
-  "category": "security",
+  "category": "system",
+  "level": 2,
+  "audience": "Web アプリを作ったことがあり、セキュリティの基本を押さえたい人",
   "tags": [],
   "publishedAt": "2026-04-30",
   "visibility": "public",
