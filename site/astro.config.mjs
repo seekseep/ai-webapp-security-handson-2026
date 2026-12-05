@@ -101,7 +101,7 @@ export default defineConfig({
     // starlight より前に登録して、callout 変換を asides より先に走らせる。
     calloutIntegration(),
     starlight({
-      title: 'AI Webapp Security ハンズオン 2026',
+      title: 'Webアプリケーションのセキュリティ入門',
       description:
         'Web アプリケーションのセキュリティとパフォーマンスを手を動かして学ぶハンズオン教材',
       customCss: [

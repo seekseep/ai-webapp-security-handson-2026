@@ -1,9 +1,9 @@
 ---
 docs: true
-title: AI Webapp Security ハンズオン 2026
+title: Webアプリケーションのセキュリティ入門
 ---
 
-# AI Webapp Security ハンズオン 2026
+# Webアプリケーションのセキュリティ入門
 
 Web アプリケーションのセキュリティ／パフォーマンスを **手を動かして学ぶ** ハンズオンリポジトリです。
 
