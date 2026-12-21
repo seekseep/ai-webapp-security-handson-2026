@@ -408,6 +408,7 @@ CMD で `--watch` は使わない。再起動は Compose Watch の `sync+restart
 ## handson-builder の骨格
 
 handson-builder スキル（`seekseep/handson-builder`）の骨格（`sections/` ＋ Starlight の `site/`）を使っている。
+サイトの部品と、`sections/` をページにする処理は、パッケージ [handson-kit](https://github.com/seekseep/handson-kit) にある。
 スタックは Docker 系（Node.js + SQLite）、レクチャーは project 方式（レクチャーの直下に `package.json`）。
 配布 ZIP のルートフォルダは `<sec>-<lec>/`（例: `03-injection-01-sqli/`）。
 
@@ -422,8 +423,8 @@ handson-builder スキル（`seekseep/handson-builder`）の骨格（`sections/`
   アプリになってしまうので使わない）
 - `::diff` / `::tree` は使わない（前の節との差は「別の問題を仕込んだ差」で、受講者が直す差分ではない）。
   直すコードは本文に手で書く
-- 本文の画像は `images/` ではなく、レクチャーの `docs/` に置いている（`site/scripts/libs/naming.mjs` で ZIP から外している）。
-  Sharp で落ちるアニメ GIF は `site/scripts/libs/links.mjs` の `PUBLIC_ASSETS` で `site/public/` に逃がす
+- 本文の画像は `images/` ではなく、レクチャーの `docs/` に置いている（`site/astro.config.mjs` の `lectureAssets` で ZIP から外している）。
+  Sharp で落ちるアニメ GIF は `site/astro.config.mjs` の `publicAssets` で `site/public/` に逃がす
 - 新しいレクチャーは `tools/copy-lecture.sh sections/01-environment/01-environment sections/<sec>/<lec>` でコピーしてから問題を仕込む
 
 ## スキル（サブモジュール）
@@ -454,7 +455,7 @@ handson-builder スキル（`seekseep/handson-builder`）の骨格（`sections/`
 ```sh
 cd site
 pnpm install
-pnpm run dev      # http://localhost:4321（predev で previews / sync / downloads が走る）
+pnpm run dev      # http://localhost:4321（sections/ の変更もすぐ出る）
 pnpm run build    # 本番ビルド
 ```
 
@@ -464,7 +465,7 @@ pnpm run build    # 本番ビルド
 
 ## サイトへの公開ルール
 
-- frontmatter に `docs: true` を持つマークダウンだけが `site/scripts/sync-lectures.mjs` に拾われる
+- frontmatter に `docs: true` を持つマークダウンだけがサイトに載る
 - 文章は必ず `sections/` 側に書く。`site/src/content/docs/` は自動生成なので直接編集しない
-- 相対リンクは sync スクリプトが自動変換する（他の節 → サイト内 URL、ソースコード → GitHub blob、
+- 相対リンクは handson-kit が自動変換する（他の節 → サイト内 URL、ソースコード → GitHub blob、
   `./project.zip` → その節の ZIP）

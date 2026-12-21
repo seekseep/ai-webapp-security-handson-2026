@@ -15,5 +15,5 @@ data/database.sqlite-wal
 site/node_modules/
 site/dist/
 site/.astro/
-# sync-lectures.mjs が sections/ から生成するすべての content (単一情報源は sections/ 側)
+# handson-kit が sections/ から生成するすべての content (単一情報源は sections/ 側)
 site/src/content/docs/
